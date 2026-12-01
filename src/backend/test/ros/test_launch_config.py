@@ -58,6 +58,22 @@ def launch_actions(config, **overrides):
     return context, setup.execute(context)
 
 
+@pytest.mark.parametrize('override', [False, True])
+def test_frame_overrides_reach_backend_node_parameters(tmp_path, monkeypatch, override):
+    captured = []
+    monkeypatch.setattr(backend_launch, 'Node', lambda **kwargs: captured.append(kwargs))
+    config = tmp_path / 'frames.yaml'
+    config.write_text('common: {odom_frame: yaml_odom, sensor_frame: yaml_imu, '
+                      'body: {frame: yaml_body}}\n', encoding='utf-8')
+    frames = dict(odom_frame='custom_odom', sensor_frame='custom_imu', body_frame='custom_body')
+    launch_actions(config, **(frames if override else {}))
+    params = captured[0]['parameters'][0]
+    prefix = 'custom' if override else 'yaml'
+    assert params['common']['odom_frame'] == prefix + '_odom'
+    assert params['common']['sensor_frame'] == prefix + '_imu'
+    assert params['common']['body']['frame'] == prefix + '_body'
+
+
 @pytest.mark.parametrize('overrides', [
     {'mode': 'unknown'}, {'mode': 'localization', 'prior_map': 'missing'},
     {'mode': 'mapping', 'rviz': 'perhaps'},

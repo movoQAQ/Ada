@@ -15,6 +15,12 @@ struct WarmResetResult {
     Eigen::Vector3d old_from_new_t = Eigen::Vector3d::Zero();
 };
 
+// A local heading chart, not a globally continuous Euler yaw. Keeping the X
+// projection above 1/2 bounds its derivative; otherwise the orthogonal Y axis
+// has squared horizontal projection >= 3/4. Chart changes can change the gauge,
+// but old_from_new always preserves the physical pose across the boundary.
+inline constexpr double kWarmResetMinXHeadingSquared = 0.25;
+
 /// Computes an exact 18-state ESKF warm reset and the rigid boundary old_from_new.
 inline bool ComputeWarmReset(const ESKFD::Snapshot& previous, WarmResetResult* out,
                              double gauge_pos_var = 1e-4, double gauge_yaw_var = 1e-4) {
@@ -25,8 +31,8 @@ inline bool ComputeWarmReset(const ESKFD::Snapshot& previous, WarmResetResult* o
     }
 
     const Mat3d R_old = previous.nav.R_.matrix();
-    // Avoid atan2 singularity when body +X points nearly vertically; fall back to +Y.
-    const bool use_x = R_old.col(0).head<2>().squaredNorm() > 1e-12;
+    // Switch charts before the heading derivative becomes ill-conditioned.
+    const bool use_x = R_old.col(0).head<2>().squaredNorm() >= kWarmResetMinXHeadingSquared;
     const Vec3d heading = R_old.col(use_x ? 0 : 1);
     const double denom = heading.head<2>().squaredNorm();
     if (!std::isfinite(denom) || denom <= 1e-12) {
@@ -59,6 +65,7 @@ inline bool ComputeWarmReset(const ESKFD::Snapshot& previous, WarmResetResult* o
     J.block<3, 3>(9, 9) = Mat3d::Identity();
     J.block<3, 3>(12, 12) = Mat3d::Identity();
     if (current.options.update_gravity_) {
+        J.block<3, 3>(15, 6) = -(Vec3d::UnitZ().cross(current.gravity)) * dpsi_dtheta;
         J.block<3, 3>(15, 15) = Rz_neg;
     }
 

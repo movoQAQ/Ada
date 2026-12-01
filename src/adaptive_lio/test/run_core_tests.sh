@@ -19,3 +19,15 @@ mkdir -p "$build_dir"
   -I"$eigen_dir" -I"$pkg_dir/src" -I"$pkg_dir/thirdparty" \
   "$pkg_dir/test/test_imu_quality.cpp" -o "$build_dir/test_imu_quality"
 "$build_dir/test_imu_quality"
+for name in test_output_continuity test_warm_reset; do
+  "${CXX:-g++}" -std=c++17 -O1 -Wall -Wextra -pthread \
+    -I"$eigen_dir" -I"$pkg_dir/src" -I"$pkg_dir/thirdparty" \
+    "$pkg_dir/test/$name.cpp" -o "$build_dir/$name"
+  "$build_dir/$name"
+done
+"${CXX:-g++}" -std=c++17 -O1 -Wall -Wextra -pthread \
+  -I"$pkg_dir/src" "$pkg_dir/test/test_timer.cpp" \
+  "$pkg_dir/src/common/timer/timer.cc" -o "$build_dir/test_timer"
+(cd "$build_dir" && ./test_timer)
+python3 "$pkg_dir/test/test_replay_exit.py"
+python3 "$pkg_dir/test/test_replay_smoke.py"

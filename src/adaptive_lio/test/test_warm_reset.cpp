@@ -75,8 +75,10 @@ ESKFD::Snapshot perturbRight(const ESKFD::Snapshot& base, const Vec18d& delta) {
 }
 
 void verifyWarmResetCase(const SO3& rot, const Vec3d& pos, const Vec3d& vel,
-                         bool update_gravity, const char* label) {
-    const auto prev = makeCoupledSnapshot(rot, pos, vel, update_gravity);
+                         bool update_gravity, const char* label,
+                         const Vec3d& gravity = Vec3d(0.0, 0.0, -9.81)) {
+    auto prev = makeCoupledSnapshot(rot, pos, vel, update_gravity);
+    prev.gravity = gravity;
     const double gauge_p = 1e-4;
     const double gauge_yaw = 1e-4;
     WarmResetResult res;
@@ -85,14 +87,15 @@ void verifyWarmResetCase(const SO3& rot, const Vec3d& pos, const Vec3d& vel,
     // 1. Origin & yaw zeroing invariants
     near(res.current.nav.p_.norm(), 0.0, 1e-12, "new position not zero");
     const Mat3d R_new = res.current.nav.R_.matrix();
-    const bool use_x = R_new.col(0).head<2>().squaredNorm() > 1e-12;
+    const bool use_x = R_new.col(0).head<2>().squaredNorm() >= kWarmResetMinXHeadingSquared;
     const Vec3d h_new = R_new.col(use_x ? 0 : 1);
     const double new_yaw = use_x ? std::atan2(h_new.y(), h_new.x())
                                  : std::atan2(-h_new.x(), h_new.y());
     near(new_yaw, 0.0, 1e-12, "new yaw not zero");
 
     // 2. Gravity alignment & physical body velocity preservation
-    near((res.current.gravity - prev.gravity).norm(), 0.0, 1e-12, "gravity changed");
+    near((res.current.nav.R_.inverse() * res.current.gravity -
+          prev.nav.R_.inverse() * prev.gravity).norm(), 0.0, 1e-12, "body gravity changed");
     const Vec3d v_body_old = prev.nav.R_.inverse() * prev.nav.v_;
     const Vec3d v_body_new = res.current.nav.R_.inverse() * res.current.nav.v_;
     near((v_body_new - v_body_old).norm(), 0.0, 1e-12, "body velocity not preserved");
@@ -192,6 +195,25 @@ int main() {
                             Vec3d(0.4, -0.3, 0.9),
                             false, "near_vertical_pitch_y_fallback");
         verifyPredictorWarmSeed();
+        verifyWarmResetCase(SO3::exp(Vec3d(0.2, -0.3, 0.8)), Vec3d::Zero(),
+                            Vec3d(1.0, 0.2, 0.3), true, "nonvertical_gravity",
+                            Vec3d(0.4, 0.2, -9.81));
+        // Both sides of the local chart boundary, and a neighborhood of each pole.
+        // The finite-difference step remains 1e-6, as in the original regression.
+        for (double pitch : {M_PI / 3 - 1e-3, M_PI / 3 + 1e-3,
+                             M_PI / 2 - 1e-4, M_PI / 2 + 1e-4,
+                             -M_PI / 2 - 1e-4, -M_PI / 2, -M_PI / 2 + 1e-4}) {
+            const auto q = Eigen::AngleAxisd(0.75, Vec3d::UnitZ()) *
+                           Eigen::AngleAxisd(pitch, Vec3d::UnitY()) *
+                           Eigen::AngleAxisd(0.2, Vec3d::UnitX());
+            verifyWarmResetCase(SO3(q), Vec3d(1, 2, 3), Vec3d(0.4, -0.3, 0.9),
+                                true, "heading_chart_neighborhood", Vec3d(0.4, 0.2, -9.81));
+            auto prev = makeCoupledSnapshot(SO3(q), Vec3d::Zero(), Vec3d(1, 2, 3), true);
+            WarmResetResult result;
+            require(ComputeWarmReset(prev, &result), "chart reset failed");
+            require(result.current.covariance.norm() < 100 * prev.covariance.norm(),
+                    "ill-conditioned heading covariance");
+        }
         std::cout << "ALL WARM RESET TESTS PASSED\n";
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

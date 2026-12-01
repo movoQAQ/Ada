@@ -110,6 +110,19 @@ install(FILES ../../LICENSE
 
 if(BUILD_TESTING)
   enable_testing()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME adaptive_lio_replay_exit
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_replay_exit.py)
+  add_test(NAME adaptive_lio_replay_smoke_logic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_replay_smoke.py)
+  add_executable(adaptive_lio_timer_test test/test_timer.cpp src/common/timer/timer.cc)
+  target_include_directories(adaptive_lio_timer_test PRIVATE src)
+  add_test(NAME adaptive_lio_timer COMMAND adaptive_lio_timer_test)
+  add_executable(adaptive_lio_cloud_convert_test test/test_cloud_convert.cpp)
+  target_include_directories(adaptive_lio_cloud_convert_test PRIVATE src thirdparty)
+  target_link_libraries(adaptive_lio_cloud_convert_test ${PROJECT_NAME}.pre)
+  ament_target_dependencies(adaptive_lio_cloud_convert_test sensor_msgs pcl_conversions livox_ros_driver2)
+  add_test(NAME adaptive_lio_cloud_convert COMMAND adaptive_lio_cloud_convert_test)
   add_executable(adaptive_lio_startup_test test/test_estimator_startup.cpp)
   target_include_directories(adaptive_lio_startup_test PRIVATE src)
   add_test(NAME adaptive_lio_startup COMMAND adaptive_lio_startup_test)

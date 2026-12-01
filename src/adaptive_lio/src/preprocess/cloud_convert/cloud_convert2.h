@@ -97,6 +97,6 @@ namespace zjloc
         int sweep_cut_num = 1.0;
         double delta_time = 0.1;
 
-        double timespan_;
+        double timespan_ = 0.0;
     };
 } // namespace zjloc

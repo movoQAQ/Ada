@@ -244,9 +244,15 @@ namespace zjloc
 
     void CloudConvert2::RobosenseHandler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
     {
+        if (!msg || sweep_cut_num <= 0) return;
         pcl::PointCloud<robosense_ros::Point> pl_orig;
         pcl::fromROSMsg(*msg, pl_orig);
-        int plsize = pl_orig.size();
+        // NaN timestamps violate the ordering required by std::sort.
+        auto &points = pl_orig.points;
+        points.erase(std::remove_if(points.begin(), points.end(), [](const auto &p) {
+            return !std::isfinite(p.timestamp);
+        }), points.end());
+        if (points.empty()) return;
 
         double headertime = msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
         //  FIXME:  时间戳大于0.1
@@ -255,14 +261,16 @@ namespace zjloc
             return (point_1.timestamp < point_2.timestamp);
         };
         sort(pl_orig.points.begin(), pl_orig.points.end(), time_list_robosense);
-        while (pl_orig.points[plsize - 1].timestamp - pl_orig.points[0].timestamp >= 0.1)
+        while (!points.empty() && points.back().timestamp - points[0].timestamp >= 0.1)
         {
-            plsize--;
             pl_orig.points.pop_back();
         }
 
+        if (points.empty()) return;
         timespan_ = pl_orig.points.back().timestamp - pl_orig.points[0].timestamp;
+        if (!std::isfinite(timespan_) || timespan_ <= 0.0) return;
         delta_time = timespan_ / sweep_cut_num;
+        if (!std::isfinite(delta_time) || delta_time <= 0.0) return;
 
         v_timestamp.resize(sweep_cut_num);
         for (int i = 0; i < sweep_cut_num; i++)
@@ -296,14 +304,12 @@ namespace zjloc
 
             point_temp.timestamp = pl_orig.points[i].timestamp;
 
-            int id = point_temp.relative_time / delta_time; //  get id
-            if (id < 0 || id >= sweep_cut_num)
-            {
-                // std::cout << "ERROR, id = " << id << std::endl;
-                id = id - 1;
-            }
-
-            point_temp.alpha_time = point_temp.relative_time / delta_time - id;
+            if (!std::isfinite(point_temp.relative_time) ||
+                point_temp.relative_time < 0.0 || point_temp.relative_time > timespan_) continue;
+            // Clamp in floating point before narrowing, including the scan-end sample.
+            const double segment = point_temp.relative_time / delta_time;
+            const int id = static_cast<int>(std::clamp(segment, 0.0, double(sweep_cut_num - 1)));
+            point_temp.alpha_time = std::clamp(segment - id, 0.0, 1.0);
             point_temp.timespan = delta_time;
             point_temp.ring = pl_orig.points[i].ring;
             if (point_temp.alpha_time > 1 || point_temp.alpha_time < 0)
@@ -315,9 +321,15 @@ namespace zjloc
 
     void CloudConvert2::VelodyneHandler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
     {
+        if (!msg || sweep_cut_num <= 0) return;
         pcl::PointCloud<velodyne_ros::Point> pl_orig;
         pcl::fromROSMsg(*msg, pl_orig);
-        int plsize = pl_orig.points.size();
+        // NaN timestamps violate the ordering required by std::sort.
+        auto &points = pl_orig.points;
+        points.erase(std::remove_if(points.begin(), points.end(), [](const auto &p) {
+            return !std::isfinite(p.time) || p.time < 0.0;
+        }), points.end());
+        if (points.empty()) return;
 
         double headertime = msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
 
@@ -329,13 +341,15 @@ namespace zjloc
             return (point_1.time < point_2.time);
         };
         sort(pl_orig.points.begin(), pl_orig.points.end(), time_list_velodyne);
-        while (pl_orig.points[plsize - 1].time / tm_scale >= 0.1)
+        while (!points.empty() && points.back().time / tm_scale >= 0.1)
         {
-            plsize--;
             pl_orig.points.pop_back();
         }
+        if (points.empty()) return;
         timespan_ = pl_orig.points.back().time / tm_scale;
+        if (!std::isfinite(timespan_) || timespan_ <= 0.0) return;
         delta_time = timespan_ / sweep_cut_num;
+        if (!std::isfinite(delta_time) || delta_time <= 0.0) return;
 
         v_timestamp.resize(sweep_cut_num);
         for (int i = 0; i < sweep_cut_num; i++)
@@ -345,7 +359,7 @@ namespace zjloc
         //           << " , 300: " << pl_orig.points[300].time / tm_scale
         //           << ", 1300: " << pl_orig.points[1300].time / tm_scale << std::endl;
 
-        for (int i = 0; i < plsize; i++)
+        for (size_t i = 0; i < points.size(); i++)
         {
             if (!(std::isfinite(pl_orig.points[i].x) &&
                   std::isfinite(pl_orig.points[i].y) &&
@@ -368,14 +382,12 @@ namespace zjloc
 
             point_temp.timestamp = headertime + point_temp.relative_time;
 
-            int id = point_temp.relative_time / delta_time; //  get id
-            if (id < 0 || id >= sweep_cut_num)
-            {
-                // std::cout << "ERROR, id = " << id << std::endl;
-                id = id - 1;
-            }
-
-            point_temp.alpha_time = point_temp.relative_time / delta_time - id;
+            if (!std::isfinite(point_temp.relative_time) ||
+                point_temp.relative_time < 0.0 || point_temp.relative_time > timespan_) continue;
+            // Clamp in floating point before narrowing, including the scan-end sample.
+            const double segment = point_temp.relative_time / delta_time;
+            const int id = static_cast<int>(std::clamp(segment, 0.0, double(sweep_cut_num - 1)));
+            point_temp.alpha_time = std::clamp(segment - id, 0.0, 1.0);
             point_temp.timespan = delta_time;
             point_temp.ring = pl_orig.points[i].ring;
 
@@ -385,9 +397,15 @@ namespace zjloc
 
     void CloudConvert2::PandarHandler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
     {
+        if (!msg || sweep_cut_num <= 0) return;
         pcl::PointCloud<pandar_ros::Point> pl_orig;
         pcl::fromROSMsg(*msg, pl_orig);
-        int plsize = pl_orig.points.size();
+        // NaN timestamps violate the ordering required by std::sort.
+        auto &points = pl_orig.points;
+        points.erase(std::remove_if(points.begin(), points.end(), [](const auto &p) {
+            return !std::isfinite(p.timestamp);
+        }), points.end());
+        if (points.empty()) return;
 
         double headertime = msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
 
@@ -398,13 +416,15 @@ namespace zjloc
             return (point_1.timestamp < point_2.timestamp);
         };
         sort(pl_orig.points.begin(), pl_orig.points.end(), time_list_pandar);
-        while (pl_orig.points[plsize - 1].timestamp - pl_orig.points[0].timestamp >= 0.1)
+        while (!points.empty() && points.back().timestamp - points[0].timestamp >= 0.1)
         {
-            plsize--;
             pl_orig.points.pop_back();
         }
+        if (points.empty()) return;
         timespan_ = pl_orig.points.back().timestamp - pl_orig.points[0].timestamp;
+        if (!std::isfinite(timespan_) || timespan_ <= 0.0) return;
         delta_time = timespan_ / sweep_cut_num;
+        if (!std::isfinite(delta_time) || delta_time <= 0.0) return;
 
         v_timestamp.resize(sweep_cut_num);
         for (int i = 0; i < sweep_cut_num; i++)
@@ -415,7 +435,7 @@ namespace zjloc
         //           << msg->header.stamp.toSec() - pl_orig.points[0].timestamp << ", "
         //           << msg->header.stamp.toSec() - pl_orig.points.back().timestamp << std::endl;
 
-        for (int i = 0; i < plsize; i++)
+        for (size_t i = 0; i < points.size(); i++)
         {
             if (!(std::isfinite(pl_orig.points[i].x) &&
                   std::isfinite(pl_orig.points[i].y) &&
@@ -438,14 +458,12 @@ namespace zjloc
 
             point_temp.timestamp = headertime + point_temp.relative_time;
 
-            int id = point_temp.relative_time / delta_time; //  get id
-            if (id < 0 || id >= sweep_cut_num)
-            {
-                // std::cout << "ERROR, id = " << id << std::endl;
-                id = id - 1;
-            }
-
-            point_temp.alpha_time = point_temp.relative_time / delta_time - id;
+            if (!std::isfinite(point_temp.relative_time) ||
+                point_temp.relative_time < 0.0 || point_temp.relative_time > timespan_) continue;
+            // Clamp in floating point before narrowing, including the scan-end sample.
+            const double segment = point_temp.relative_time / delta_time;
+            const int id = static_cast<int>(std::clamp(segment, 0.0, double(sweep_cut_num - 1)));
+            point_temp.alpha_time = std::clamp(segment - id, 0.0, 1.0);
             point_temp.timespan = delta_time;
             point_temp.ring = pl_orig.points[i].ring;
 
@@ -459,12 +477,24 @@ namespace zjloc
         {
             return;
         }
-        const size_t total_points = static_cast<size_t>(msg->width) * static_cast<size_t>(msg->height);
-        if (total_points == 0 ||
-            msg->data.size() < total_points * static_cast<size_t>(msg->point_step))
+        // Validate in uint64_t before allocating or forming any data pointer.
+        const uint64_t row_bytes = uint64_t(msg->width) * msg->point_step;
+        const uint64_t storage_bytes = uint64_t(msg->row_step) * msg->height;
+        if (msg->width == 0 || msg->height == 0 || msg->row_step < row_bytes ||
+            storage_bytes > msg->data.size())
         {
             return;
         }
+
+        const size_t total_points = static_cast<size_t>(msg->width) * msg->height;
+        auto point_base = [&](size_t i) {
+            return msg->data.data() + (i / msg->width) * size_t(msg->row_step)
+                                   + (i % msg->width) * size_t(msg->point_step);
+        };
+        auto fits = [&](const sensor_msgs::msg::PointField *field, uint32_t bytes) {
+            return field && field->count == 1 && bytes <= msg->point_step &&
+                   field->offset <= msg->point_step - bytes;
+        };
 
         auto find_field = [&](const char *name) -> const sensor_msgs::msg::PointField *
         {
@@ -485,9 +515,9 @@ namespace zjloc
             fx->datatype != sensor_msgs::msg::PointField::FLOAT32 ||
             fy->datatype != sensor_msgs::msg::PointField::FLOAT32 ||
             fz->datatype != sensor_msgs::msg::PointField::FLOAT32 ||
-            fx->offset + 4 > msg->point_step ||
-            fy->offset + 4 > msg->point_step ||
-            fz->offset + 4 > msg->point_step)
+            !fits(fx, 4) ||
+            !fits(fy, 4) ||
+            !fits(fz, 4))
         {
             throw std::invalid_argument("PointCloud2 missing FLOAT32 x/y/z fields");
         }
@@ -525,7 +555,7 @@ namespace zjloc
 
         auto read_numeric = [&](const uint8_t *base, const sensor_msgs::msg::PointField *field) -> double
         {
-            if (!field)
+            if (!field || field->offset >= msg->point_step || field->count != 1)
             {
                 return 0.0;
             }
@@ -533,22 +563,22 @@ namespace zjloc
             switch (field->datatype)
             {
             case sensor_msgs::msg::PointField::UINT8:
-                if (field->offset + 1 <= msg->point_step) { return static_cast<double>(*ptr); }
+                if (fits(field, 1)) { return static_cast<double>(*ptr); }
                 break;
             case sensor_msgs::msg::PointField::UINT16:
-                if (field->offset + 2 <= msg->point_step) { uint16_t v = 0; std::memcpy(&v, ptr, 2); return static_cast<double>(v); }
+                if (fits(field, 2)) { uint16_t v = 0; std::memcpy(&v, ptr, 2); return static_cast<double>(v); }
                 break;
             case sensor_msgs::msg::PointField::INT32:
-                if (field->offset + 4 <= msg->point_step) { int32_t v = 0; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
+                if (fits(field, 4)) { int32_t v = 0; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
                 break;
             case sensor_msgs::msg::PointField::UINT32:
-                if (field->offset + 4 <= msg->point_step) { uint32_t v = 0; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
+                if (fits(field, 4)) { uint32_t v = 0; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
                 break;
             case sensor_msgs::msg::PointField::FLOAT32:
-                if (field->offset + 4 <= msg->point_step) { float v = 0.0f; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
+                if (fits(field, 4)) { float v = 0.0f; std::memcpy(&v, ptr, 4); return static_cast<double>(v); }
                 break;
             case sensor_msgs::msg::PointField::FLOAT64:
-                if (field->offset + 8 <= msg->point_step) { double v = 0.0; std::memcpy(&v, ptr, 8); return v; }
+                if (fits(field, 8)) { double v = 0.0; std::memcpy(&v, ptr, 8); return v; }
                 break;
             default:
                 break;
@@ -565,7 +595,7 @@ namespace zjloc
         {
             for (size_t i = 0; i < total_points; ++i)
             {
-                const uint8_t *base = msg->data.data() + i * msg->point_step;
+                const uint8_t *base = point_base(i);
                 const double v = read_numeric(base, f_time);
                 raw_times[i] = v;
                 if (std::isfinite(v))
@@ -623,6 +653,7 @@ namespace zjloc
         }
 
         delta_time = timespan_ / sweep_cut_num;
+        if (!std::isfinite(delta_time) || delta_time <= 0.0) return;
         v_timestamp.resize(sweep_cut_num);
         for (int i = 0; i < sweep_cut_num; ++i)
         {
@@ -636,11 +667,11 @@ namespace zjloc
         const double blind_sq = blind * blind;
         for (size_t i = 0; i < total_points; ++i)
         {
-            if (static_cast<int>(i) % point_filter_num_ != 0)
+            if (i % static_cast<size_t>(point_filter_num_) != 0)
             {
                 continue;
             }
-            const uint8_t *base = msg->data.data() + i * msg->point_step;
+            const uint8_t *base = point_base(i);
             float x = 0.0f, y = 0.0f, z = 0.0f;
             std::memcpy(&x, base + fx->offset, 4);
             std::memcpy(&y, base + fy->offset, 4);
@@ -692,6 +723,8 @@ namespace zjloc
             }
         }
         v_timestamp.clear();
+        timespan_ = 0.0;
+        delta_time = 0.0;
     }
 
     void CloudConvert2::LoadFromYAML(const std::string &yaml_file)

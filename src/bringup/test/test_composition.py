@@ -89,7 +89,8 @@ def test_overrides_reach_correct_package_without_starting_processes(mode):
     }
     assert backend == {
         'config_file': overrides['backend_config'],
-        **{key: overrides[key] for key in ('use_sim_time', 'mode', 'prior_map', 'rviz')},
+        **{key: overrides[key] for key in ('use_sim_time', 'mode', 'prior_map', 'rviz',
+                             'odom_frame', 'sensor_frame', 'body_frame')},
     }
 
     # 解析子 launch 的声明，保证组合入口传递的每个参数都被目标包接受。

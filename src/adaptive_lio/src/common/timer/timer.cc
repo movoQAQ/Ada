@@ -1,8 +1,6 @@
 #include "timer.h"
 
-#include <glog/logging.h>
 #include <fstream>
-#include <numeric>
 
 namespace zjloc::common
 {
@@ -16,10 +14,9 @@ namespace zjloc::common
         const auto frame_it = records_.find("frame_callback_to_done");
         if (frame_it != records_.end() && !frame_it->second.time_usage_in_ms_.empty())
         {
-            const auto &samples = frame_it->second.time_usage_in_ms_;
-            const double mean_ms = std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
+            const auto &record = frame_it->second;
             std::cout << "> [main LiDAR frame: callback entry to LIO processing done] average: "
-                      << mean_ms << " ms, processed frames: " << samples.size() << std::endl;
+                      << record.mean_ms_ << " ms, processed frames: " << record.count_ << std::endl;
         }
         else
         {
@@ -29,9 +26,8 @@ namespace zjloc::common
         {
             if (r.first == "frame_callback_to_done") continue;
             std::cout << ANSI_COLOR_GREEN << "> [ " << r.first << " ] average time usage: "
-                      << std::accumulate(r.second.time_usage_in_ms_.begin(), r.second.time_usage_in_ms_.end(), 0.0) /
-                             double(r.second.time_usage_in_ms_.size())
-                      << " ms , called times: " << r.second.time_usage_in_ms_.size() << std::endl;
+                      << r.second.mean_ms_
+                      << " ms , called times: " << r.second.count_ << std::endl;
         }
         std::cout << "[timing note] frame_callback_to_done is one wall-clock sample per completed main LiDAR frame: callback entry through conversion, queue/IMU wait and LIO processing. It excludes ROS message delivery before the callback and asynchronous publication after processing." << std::endl;
         std::cout << "[timing note] processMeasurement measures only LIO processing. Other rows count stage calls and need not have one sample per frame." << std::endl;
@@ -78,7 +74,9 @@ namespace zjloc::common
             {
                 if (i < iter.second.time_usage_in_ms_.size())
                 {
-                    ofs << iter.second.time_usage_in_ms_[i] << ",";
+                    const auto &record = iter.second;
+                    ofs << record.time_usage_in_ms_[(record.next_sample_ + i) %
+                                                   record.time_usage_in_ms_.size()] << ",";
                 }
                 else
                 {
@@ -98,9 +96,7 @@ namespace zjloc::common
             return 0.0;
         }
 
-        auto r = records_[func_name];
-        return std::accumulate(r.time_usage_in_ms_.begin(), r.time_usage_in_ms_.end(), 0.0) /
-               double(r.time_usage_in_ms_.size());
+        return records_.at(func_name).mean_ms_;
     }
 
 } // namespace zjloc::utils

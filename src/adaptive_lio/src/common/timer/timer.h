@@ -10,6 +10,7 @@
 #include <vector>
 #include <mutex>
 #include <cstdlib>
+#include <cstdint>
 #include "tools/tool_color_printf.hpp"
 
 namespace zjloc::common
@@ -20,16 +21,33 @@ namespace zjloc::common
     class Timer
     {
     public:
+        // Per-stage CSV history is bounded; count and mean cover the whole run.
+        static constexpr size_t kMaxSamples = 4096;
         struct TimerRecord
         {
             TimerRecord() = default;
             TimerRecord(const std::string &name, double time_usage)
             {
                 func_name_ = name;
-                time_usage_in_ms_.emplace_back(time_usage);
+                Add(time_usage);
+            }
+            void Add(double value)
+            {
+                ++count_;
+                mean_ms_ += (value - mean_ms_) / static_cast<double>(count_);
+                if (time_usage_in_ms_.size() < kMaxSamples)
+                    time_usage_in_ms_.push_back(value);
+                else
+                {
+                    time_usage_in_ms_[next_sample_] = value;
+                    next_sample_ = (next_sample_ + 1) % kMaxSamples;
+                }
             }
             std::string func_name_;
-            std::vector<double> time_usage_in_ms_; // All samples from this run (legacy statistics).
+            std::vector<double> time_usage_in_ms_; // Most recent kMaxSamples, circular storage.
+            uint64_t count_ = 0;
+            double mean_ms_ = 0.0;
+            size_t next_sample_ = 0; // Oldest sample after the buffer fills.
         };
 
         /**
@@ -55,8 +73,7 @@ namespace zjloc::common
             std::lock_guard<std::mutex> lock(records_mutex_);
             if (records_.find(func_name) != records_.end())
             {
-                auto& samples=records_[func_name].time_usage_in_ms_;
-                samples.emplace_back(time_used);
+                records_[func_name].Add(time_used);
             }
             else
             {
@@ -67,7 +84,7 @@ namespace zjloc::common
         /// 打印记录的所有耗时
         static void PrintAll();
 
-        /// 写入文件，方便作图分析
+        /// 写入最近 kMaxSamples 个耗时（每列按时间排序），方便作图分析
         static void DumpIntoFile(const std::string &file_name);
 
         /// 获取某个函数的平均执行时间

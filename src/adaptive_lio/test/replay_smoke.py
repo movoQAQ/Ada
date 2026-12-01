@@ -12,6 +12,7 @@ import re
 import signal
 import subprocess
 import time
+from replay_exit import process_exit_error
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--executable',required=True)
@@ -61,6 +62,8 @@ node.create_subscription(TFMessage,'/tf',on_tf,qos)
 node.create_subscription(PointCloud2,'/livox/scan',lambda m:clouds.append(stamp(m.header.stamp)),qos)
 log=(out/'node.log').open('w');play_log=(out/'player.log').open('w')
 process=player=None
+command=play_command=[]
+interrupted=set()
 start=time.monotonic()
 try:
     command=[str(Path(args.executable).resolve()),'--config_file='+str(out/'replay.yaml'),
@@ -79,10 +82,15 @@ try:
         if process.poll() is not None:raise RuntimeError('estimator exited during replay')
     if player.poll() is None:raise RuntimeError('player timeout')
     drain=time.monotonic()+2.
-    while time.monotonic()<drain:rclpy.spin_once(node,timeout_sec=.02)
+    while time.monotonic()<drain:
+        rclpy.spin_once(node,timeout_sec=.02)
+        if process.poll() is not None:raise RuntimeError('estimator exited during drain')
+except Exception as exc:
+    errors.append(f'replay failed: {exc}')
 finally:
     for child in (player,process):
         if child and child.poll() is None:
+            interrupted.add(child)
             child.send_signal(signal.SIGINT)
             try:child.wait(timeout=15)
             except subprocess.TimeoutExpired:child.kill();child.wait();errors.append('shutdown timeout')
@@ -91,6 +99,10 @@ finally:
         if timer.exists():(out/'timing.csv').write_bytes(timer.read_bytes())
         if timer_backup is not None:timer.write_bytes(timer_backup)
         elif timer.exists():timer.unlink()
+for name, child in (('estimator', process), ('player', player)):
+    error=process_exit_error(name, child.returncode if child else None,
+                             child in interrupted, must_stay_alive=name=='estimator')
+    if error:errors.append(error)
 for row in odom:
     t,p0,p1,p2,q0,q1,q2,q3,world,child=row;x=tf.get((t,child))
     if x is None:errors.append('missing same-stamp odom TF');continue
@@ -120,13 +132,13 @@ if (out/'timing.csv').exists():
     for col,key in enumerate(rows[0]):
         if key.strip():stage_stats[key.strip()]=stats([float(row[col]) for row in rows[1:] if len(row)>col and row[col].strip()])
 summary={'duration_s':args.duration,'domain':args.domain,'command':command,'play_command':play_command,
-         'estimator_exit':process.returncode,'player_exit':player.returncode,'odom_count':len(odom),'cloud_count':len(clouds),
+         'estimator_exit':process.returncode if process else None,'player_exit':player.returncode if player else None,'odom_count':len(odom),'cloud_count':len(clouds),
          'frames_logged':len(lines),'seed_frames':seed,'accepted_corrections':accepted-seed,'rejected_frames':rejected,
          'match_ms':stats(values('match_ms')),'candidate_posterior_dp':stats(values('candidate_posterior_dp')),
          'processing_ms':stage_stats,'odom_hz_sensor_time':((len(odom)-1)*1e9/(odom[-1][0]-odom[0][0])) if len(odom)>1 else 0,
          'sensor_stamp_step_ms':stats([(b[0]-a[0])*1e-6 for a,b in zip(odom,odom[1:])]),
          'errors':sorted(set(errors)),'fault_lines':fault_lines,'ground_truth':False,
-         'note':'Smoke replay; timing is host processing cost, not end-to-end latency or accuracy.'}
+         'note':'Smoke replay; timing is host processing cost, not end-to-end latency or accuracy. CSV timing covers only the latest 4096 samples per stage.'}
 (out/'summary.json').write_text(json.dumps(summary,indent=2))
 with (out/'odometry.csv').open('w') as f:
     w=csv.writer(f);w.writerow(['stamp_ns','x','y','z','qx','qy','qz','qw','world','child']);w.writerows(odom)

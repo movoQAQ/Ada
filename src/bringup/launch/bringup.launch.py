@@ -59,7 +59,8 @@ def generate_launch_description():
         'publish_base_link_tf',
         'frontend_cloud_voxel',
     )
-    backend_forwarded = ('use_sim_time', 'mode', 'prior_map', 'rviz')
+    backend_forwarded = ('use_sim_time', 'mode', 'prior_map', 'rviz',
+                             'odom_frame', 'sensor_frame', 'body_frame')
 
     return LaunchDescription(
         [

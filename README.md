@@ -75,6 +75,7 @@ sudo apt update && sudo apt install -y \
   build-essential cmake git python3-colcon-common-extensions \
   libeigen3-dev libpcl-dev libceres-dev libgoogle-glog-dev libgflags-dev \
   libyaml-cpp-dev libtbb-dev libapr1-dev libmetis-dev \
+  libopencv-dev libnanoflann-dev libsuitesparse-dev \
   python3-yaml python3-numpy \
   ros-${ROS_DISTRO}-pcl-conversions ros-${ROS_DISTRO}-tf2-eigen \
   ros-${ROS_DISTRO}-tf2-geometry-msgs ros-${ROS_DISTRO}-rviz2 \
@@ -84,6 +85,17 @@ sudo apt update && sudo apt install -y \
 ---
 
 ## 一键构建与测试
+
+仅验证不依赖 ROS 的前端核心、热重置、计时及回放退出码检查：
+
+```bash
+bash src/adaptive_lio/test/run_core_tests.sh
+```
+
+完整测试还包括真实 ROS/PCL 点云转换和 launch 参数测试，需以下 ROS 工作区构建流程。
+
+计时统计的均值与调用次数覆盖本次进程运行；导出的 CSV 每个阶段只保留最近 4096 个样本，
+按各阶段调用顺序排列。不同列不保证是同一帧，CSV 的分位数也不代表整个运行过程。
 
 ```bash
 cd /path/to/Ada
@@ -197,6 +209,14 @@ map ──(backend_node)──▶ odom ──(adaptive_lio_node)──▶ imu �
 ```
 
 ### 核心话题与服务
+
+统一入口的 `odom_frame`、`sensor_frame` 和非空 `body_frame` 会同时传给前后端。
+后端独立启动时，这三个参数默认为空，保留 YAML 中的 `common.odom_frame`、
+`common.sensor_frame` 和 `common.body.frame`；非空启动参数覆盖 YAML，保留 body 外参。
+
+暖重置使用局部航向坐标约定：当机体 X 轴的水平投影长度小于 0.5 时，改用 Y 轴，
+避免近垂直姿态下航向导数放大。坐标约定切换处不保证局部 yaw 连续，
+但返回的 `old_from_new` 刚体变换保持物理位姿与机体系速度、重力一致。
 
 | 类别 | 名称 | 类型 | 说明 |
 | --- | --- | --- | --- |

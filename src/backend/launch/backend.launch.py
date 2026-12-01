@@ -51,13 +51,22 @@ def generate_launch_description():
         'use_sim_time': 'false',
         'rviz': 'false',
         'mode': 'config',
-        'prior_map': ''
+        'prior_map': '',
+        # Empty values preserve standalone YAML configuration.
+        'odom_frame': '',
+        'sensor_frame': '',
+        'body_frame': ''
     }
 
     # 解析启动上下文，生成后端与可视化组件动作。
     def setup(context):
         args = {key: LaunchConfiguration(key).perform(context) for key in defaults}
         params = load_params(args['config_file'])
+        for key in ('odom_frame', 'sensor_frame'):
+            if args[key]:
+                params.setdefault('common', {})[key] = args[key]
+        if args['body_frame']:
+            params.setdefault('common', {}).setdefault('body', {})['frame'] = args['body_frame']
         if args['mode'] not in ('config', 'mapping', 'localization'):
             raise ValueError('mode must be config, mapping or localization')
         if args['mode'] != 'config':
