@@ -1,0 +1,22 @@
+# Mid-360 大场景建图与闭环配置：启用地点原点第二初值、候选一致性团及 Huber 鲁棒核。
+extends: backend.yaml
+
+prior_map:
+  enabled: false
+
+uwb:
+  enabled: false
+
+loop:
+  enabled: true
+  candidate_max_distance: 40.0
+  place_seed_enabled: true
+  place_seed_min_keyframe_gap: 60
+  pcm:
+    min_consistent_loops: 0
+    min_candidate_clique_size: 3
+
+graph:
+  robust:
+    kernel: huber
+    size: 1.0

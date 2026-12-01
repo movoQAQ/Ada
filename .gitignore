@@ -1,0 +1,21 @@
+# ROS 2 / colcon build artifacts
+build/
+install/
+log/
+
+# Runtime generated maps & logs
+pcd/runtime_*
+Log/
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editor / OS artifacts
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

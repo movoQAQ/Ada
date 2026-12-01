@@ -1,0 +1,146 @@
+YAML: 1.0
+
+preprocess:
+  point_filter_num: 1
+  lidar_type: 1 # 1-AVIA/Mid360 CustomMsg, 2-velodyne, 3-ouster, 4-robosense, 5-pandar
+  blind: 0.1
+  sweep_cut_num: 1 # 固定为 1
+
+common:
+  # 单 Mid-360 默认话题（livox_ros_driver2 multi_topic=0）；
+  # 多雷达按 IP 拆话题时（multi_topic=1），可改为 /livox/lidar_192_168_1_173 与 /livox/imu_192_168_1_173
+  lid_topic: /livox/lidar
+  imu_topic: /livox/imu
+  aux_lidar_topic: "" # 可选副雷达话题，如 /livox/lidar_192_168_1_160；空串表示关闭
+  gnorm: 9.805 # Livox Mid-360 IMU 以 g 为单位输出，接入 ESKF 前乘以 gnorm 转为 m/s^2；SI IMU 或仿真设为 1.0
+  # 车体外参对齐（imu -> base_link）：[x, y, z, roll, pitch, yaw] (m, rad)
+  # 需与 backend.yaml 的 common.body 严格互为配套（详见 docs/design.md 第 2.3 节）
+  fusion_aft_to_base_xyzrpy: [0.00292, -0.18463, -0.22094, 0.0, 0.0, 0.0]
+  fusion_base_link_frame: base_link
+  fusion_max_path_poses: 300       # 限制 /odometry_path 长度，避免路径消息无限增大拖慢发布链路
+  fusion_prediction_limit_s: 0.5   # 超过该时长无新 LiDAR 修正时标记为 DEGRADED
+  fusion_tf_stale_limit_s: 0.0     # 验证后可启用同一超时停止 /odom 和动态 TF（0 禁用）
+  fusion_fault_stale_limit_s: 0.0  # 验证后可启用 LiDAR 修正或 IMU 输入超时故障（0 禁用）
+  startup_timeout_seconds: 10.0    # 从节点启动到首个有效 /odom 和 TF 的超时上限
+  imu_startup_stable_seconds: 0.25 # IMU 消息时间和接收时间均需覆盖此稳定窗口
+  imu_qos_reliability: reliable    # reliable 或 best_effort，需与 IMU 发布端 QoS 匹配
+  imu_qos_depth: 2000              # 有界队列深度（200Hz 约 10s 缓冲），避免 KeepAll 内存无上限
+
+mapping:
+  extrinsic_est_en: true
+  # 若所用驱动/配置未对 LiDAR 点做 IMU 外参预补偿，请在此填写 T_imu_lidar
+  extrinsic_T: [0.0, 0.0, 0.0]
+  extrinsic_R: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+
+delay_time: 0.05 # 帧同步等待裕度（s），按 IMU 覆盖触发
+
+aux_lidar:
+  # 副雷达时间裁剪融合：关闭时仅用于 /livox/scan 发布，不进入前端体素图与 /frontend/frame
+  enable_bundle_fusion: false
+  min_points_per_measurement: 1000
+  time_offset: 0.0       # corrected_aux_time = raw_aux_time + time_offset (s)
+  sync_margin: 0.01      # 搜索重叠辅助包的边界裕度
+  extrinsic_xyz: [0.0069221555, 0.0377462450, 0.0100252707]       # p_main = R_main_aux * p_aux + t_main_aux
+  extrinsic_rpy_deg: [-0.1115011650, -0.0249020116, 0.6677653321]
+
+odometry:
+  lidar_covariance_mode: fixed # 固定协方差门控模式（adaptive 需独立回放标定）
+  fixed_position_variance: 0.01 # m^2 (sigma=0.1m)
+  fixed_rotation_variance: 0.01 # rad^2
+  diagnostic_stride: 10 # 诊断日志采样步长（accepted 帧）
+  match_max_translation: 2.0 # m，同时刻先验创新硬边界
+  match_max_rotation: 1.0 # rad，同时刻先验创新硬边界 (< pi)
+  max_consecutive_rejections: 0 # 0 禁用连续拒帧失锁故障
+  max_uncorrected_seconds: 0.0 # 0 禁用未修正超时失锁故障
+  geometry:
+    reference_length_m: 1.0
+    variance_floor: 0.01
+    variance_ceiling: 100.0
+    residual_variance_m2: 1.0
+    correlation_inflation: 1.0
+  point_time_model: IMU_DESKEW_END # 冻结 IMU 去畸变 + 帧末 6-DoF 配准
+  match_max_innovation_score: 100.0
+
+  surf_res: 0.5
+  log_print: false
+  max_num_iteration: 4
+  size_voxel_map: 0.5
+  min_distance_points: 0.15
+  max_num_points_in_voxel: 20
+  max_distance: 40.0
+  weight_alpha: 0.9
+  weight_neighborhood: 0.1
+  max_dist_to_plane_icp: 0.3
+  init_num_frames: 20
+  voxel_neighborhood: 1
+  max_number_neighbors: 20
+  threshold_voxel_occupancy: 1
+  estimate_normal_from_neighborhood: true
+  min_number_neighbors: 20
+  power_planarity: 2.0
+  num_closest_neighbors: 1
+
+  sampling_rate: 0.8
+  max_num_residuals: 500
+  min_num_residuals: 50
+
+  thres_translation_norm: 0.01 # m
+  thres_orientation_norm: 0.1 # deg
+  fov_segment_stride: 2
+  sparse_scene_distance_thresh: 20.0
+  sparse_nearest_neighbor_ratio: 3.0
+  sparse_min_planarity: 0.15
+  map_update_translation_trigger: 0.15
+  map_update_rotation_trigger: 0.03
+  map_update_max_skip_frames: 3
+
+# /livox/scan 可视化/避障点云裁剪参数；不影响发往后端的 /frontend/frame 完整局部点云
+cloud_pub:
+  max_z_filter: 2.0
+  min_z_filter: -1.0
+  space_down_sample: 0.01
+  enable_body_filter: true
+  body_filter_x_min: -0.3
+  body_filter_x_max: 0.3
+  body_filter_y_min: -0.3
+  body_filter_y_max: 0.3
+  body_filter_z_min: -0.2
+  body_filter_z_max: 0.2
+
+# 建图与 Scan Context 统一由 backend 接管，此处默认关闭
+mapping_module:
+  enable_mapping: false
+  keyframe_dist_thresh: 1.0
+  keyframe_angle_thresh: 0.8
+  map_save_path: "./runtime_map.pcd"
+  auto_save_interval: 20.0
+  scantext:
+    num_ring: 20
+    num_sector: 60
+    max_radius: 80.0
+    use_scpp: true
+    scpp_search_ratio: 0.1
+    cart_x_unit: 5.0
+    cart_y_unit: 2.0
+    cart_x_max: 100.0
+    cart_y_max: 40.0
+
+# 静止重力对齐初始化（保证 odom Z 轴严格平行于重力）
+imu_init:
+  init_time_seconds: 1.0
+  max_samples: 2000
+  max_static_gyro_var: 0.5
+  max_static_acce_var: 0.6
+  max_static_gyro_mean: 0.15
+  max_static_acce_norm_err: 1.0
+  gravity_norm: 9.81
+
+# IMU 质量与断档保护（SI 单位，0 表示禁用该轴饱和检测）
+imu_quality:
+  gyro_limit_rad_s: [0.0, 0.0, 0.0]
+  accel_limit_m_s2: [0.0, 0.0, 0.0]
+  saturation_ratio: 0.95
+  max_gap_seconds: 0.05
+  hold_seconds: 0.0
+  noise_multiplier: 100.0
+  recovery_samples: 3

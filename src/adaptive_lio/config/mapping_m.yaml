@@ -1,0 +1,150 @@
+YAML: 1.0
+
+preprocess:
+  point_filter_num: 1
+  lidar_type: 1 # 1-AVIA 2-velodyne 3-ouster  4-robosense 5-pandar
+  blind: 0.1
+  sweep_cut_num: 1 # 不要动
+
+common:
+  # imu_topic: /livox/imu #/imu_raw   /gps/gtimu
+  # lid_topic: /livox/lidar #/points_raw  /rslidar_points /velodyne_points
+  imu_topic: /livox/imu_192_168_1_173 #/imu_raw   /gps/gtimu
+  lid_topic: /livox/lidar_192_168_1_173 #/points_raw  /rslidar_points /velodyne_points
+  aux_lidar_topic: /livox/lidar_192_168_1_160 # 副雷达暂不接入；当前仅使用 163 点云和 IMU
+  gnorm: 9.805 # Livox IMU reports acceleration in g; convert to m/s^2 before ESKF integration
+  # Fusion frame alignment
+  # Assume IMU frame == aft_mapped frame.
+  # Relative transform aft_mapped -> base_link: [x, y, z, roll, pitch, yaw] (m, rad)
+  fusion_aft_to_base_xyzrpy: [0.00292, -0.18463, -0.22094, 0, 0, 0]
+  fusion_base_link_frame: base_link
+  fusion_max_path_poses: 300       # 限制 odometry_path 长度，避免路径消息无限增大拖慢发布链路
+  fusion_prediction_limit_s: 0.5   # 超过该时长无新 LiDAR 修正时标记为 DEGRADED
+  fusion_tf_stale_limit_s: 0.0     # 验证后可启用同一超时停止 /odom 和动态 TF（0 禁用）
+  fusion_fault_stale_limit_s: 0.0  # 验证后可启用 LiDAR 修正或 IMU 输入超时故障（0 禁用）
+  startup_timeout_seconds: 10.0   # 从节点启动到首个有效 /odom 和 TF，含一次启动重试
+  imu_startup_stable_seconds: 0.25 # IMU 消息时间和接收时间均需覆盖此窗口
+  imu_qos_reliability: reliable    # reliable 或 best_effort，需与 IMU 发布端 QoS 匹配
+  imu_qos_depth: 2000              # 有界队列深度（200Hz 约 10s 缓冲），避免 KeepAll 内存无上限
+
+mapping:
+  extrinsic_est_en: true
+  # Verify MID360 IMU-to-LiDAR translation offset if livox_ros_driver2 does not pre-compensate it.
+  extrinsic_T: [0, 0, 0]
+  extrinsic_R: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+delay_time: 0.05 # 暂保留实车基线等待；验证新传播后可改 0.0，按 IMU 覆盖触发
+
+aux_lidar:
+  # Bundle fusion: crop aux points by main-LiDAR frame time, transform to
+  # main-LiDAR output frame, then merge before buildFrame()/addSurfCostFactor().
+  # Your current Livox driver already applies IMU/extrinsic compensation to both
+  # topics, so identity is the correct default. Put calibration residuals here.
+  enable_bundle_fusion: false
+  min_points_per_measurement: 1000
+  time_offset: 0.0       # corrected_aux_time = raw_aux_time + time_offset, seconds
+  sync_margin: 0.01      # only for finding overlapping aux packets; residual points use true main window
+  extrinsic_xyz: [0.0069221555, 0.0377462450, 0.0100252707]       # p_main = R_main_aux * p_aux + t_main_aux
+  extrinsic_rpy_deg: [-0.1115011650, -0.0249020116, 0.6677653321]   # residual correction between current published topics
+
+odometry:
+  lidar_covariance_mode: fixed # adaptive is uncalibrated; requires independent replay acceptance
+  fixed_position_variance: 0.01 # m^2 (sigma=0.1m), fixed-mode LiDAR translation variance
+  fixed_rotation_variance: 0.01 # rad^2, preserve the validated fixed-mode gate until replay retuning
+  diagnostic_stride: 10 # accepted frames; seed/rejection always reported
+  match_max_translation: 2.0 # m, same-time innovation hard bound (engineering, not calibrated)
+  match_max_rotation: 1.0 # rad, same-time innovation hard bound; < pi
+  max_consecutive_rejections: 0 # optional consecutive-rejection fault, enable after replay verification
+  max_uncorrected_seconds: 0.0 # optional correction-age fault, enable after replay verification
+  geometry:
+    reference_length_m: 1.0
+    variance_floor: 0.01 # normalized z variance; p=l_ref*z_p, angle=z_angle
+    variance_ceiling: 100.0 # null directions get ceiling, never zero
+    residual_variance_m2: 1.0 # experimental scale, not estimated from training residual alone
+    correlation_inflation: 1.0 # experimental; account for shared neighbors/map/time during calibration
+  point_time_model: IMU_DESKEW_END # frozen IMU deskew + end-pose 6-DoF registration
+  match_max_innovation_score: 100.0 # 同时刻先验创新工程门限，非标定卡方阈值
+
+  surf_res: 0.5
+  log_print: false
+  max_num_iteration: 4
+  # End-pose Ceres registration
+  size_voxel_map: 0.5 # The voxel size of in the voxel map
+  min_distance_points: 0.15
+  max_num_points_in_voxel: 20 # The maximum number of points per voxel of the map
+  max_distance: 40.0 # The threshold of the distance to suppress voxels from the map
+  weight_alpha: 0.9
+  weight_neighborhood: 0.1
+  max_dist_to_plane_icp: 0.3 # This is important
+  init_num_frames: 20
+  voxel_neighborhood: 1
+  max_number_neighbors: 20
+  threshold_voxel_occupancy: 1
+  estimate_normal_from_neighborhood: true
+  min_number_neighbors: 20 # The minimum number of neighbor points to define a valid neighborhood
+  power_planarity: 2.0
+  num_closest_neighbors: 1
+
+  sampling_rate: 0.8
+  max_num_residuals: 500
+  min_num_residuals: 50
+
+  thres_translation_norm: 0.01 # m
+  thres_orientation_norm: 0.1 # deg
+  fov_segment_stride: 2 # 降低地图裁剪频率，减轻后台维护开销
+  sparse_scene_distance_thresh: 20.0 # 超过该距离按稀疏远场点处理，减少邻域搜索成本
+  sparse_nearest_neighbor_ratio: 3.0 # 最近邻距离上限 = max_dist_to_plane_icp * ratio
+  sparse_min_planarity: 0.15 # 几何结构太弱则不进入残差构造
+  map_update_translation_trigger: 0.15 # m，位移不足时跳过部分地图维护
+  map_update_rotation_trigger: 0.03 # rad，转动不足时跳过部分地图维护
+  map_update_max_skip_frames: 3 # 最多连续跳过多少帧地图维护
+
+cloud_pub:
+  max_z_filter: 2.0 # the roof must be filtered
+  min_z_filter: -1.0 
+  space_down_sample: 0.01 # should not larger than 0.05
+  enable_body_filter: true
+  body_filter_x_min: -0.3 # 车体系盒滤波范围，可按车体前后尺寸调整
+  body_filter_x_max: 0.3
+  body_filter_y_min: -0.3
+  body_filter_y_max: 0.3
+  body_filter_z_min: -0.2
+  body_filter_z_max: 0.2
+
+mapping_module:
+  enable_mapping: false # false 时直接关闭 Scan Context 回调与后台 worker
+  keyframe_dist_thresh: 1.0
+  keyframe_angle_thresh: 0.8
+  map_save_path: "./2026_11_26.pcd"
+  auto_save_interval: 20.0 # meters
+  
+  scantext:
+    num_ring: 20
+    num_sector: 60
+    max_radius: 80.0
+    use_scpp: true
+    scpp_search_ratio: 0.1
+    cart_x_unit: 5.0
+    cart_y_unit: 2.0
+    cart_x_max: 100.0
+    cart_y_max: 40.0
+
+# Static IMU initialization (world frame is gravity-aligned at startup)
+imu_init:
+  init_time_seconds: 1.0
+  max_samples: 2000 # capacity for the chosen window and the actual IMU rate
+  max_static_gyro_var: 0.5 # (rad/s)^2 norm upper bound
+  max_static_acce_var: 0.6 # (m/s^2)^2 norm upper bound
+  max_static_gyro_mean: 0.15 # rad/s, rejects rotation during init
+  max_static_acce_norm_err: 1.0 # m/s^2, rejects linear acceleration during init
+  gravity_norm: 9.81
+
+# SI limits must come from actual sensor configuration. 0 disables that axis detector.
+imu_quality:
+  gyro_limit_rad_s: [0.0, 0.0, 0.0]
+  accel_limit_m_s2: [0.0, 0.0, 0.0] # AFTER common.gnorm conversion
+  saturation_ratio: 0.95
+  max_gap_seconds: 0.05 # unified fatal IMU inter-sample gap threshold for quality gate, ESKF, and replay
+  hold_seconds: 0.0 # default fail closed; >0 enables experimental bounded per-axis hold (max max_gap_seconds)
+  noise_multiplier: 100.0 # held-axis process variance multiplier; never modifies baseline Q
+  recovery_samples: 3
